@@ -45,7 +45,7 @@ void StartClientTask(void const * argument){
 	struct pollfd fds[1];
 	int sock = -1;
 	int ret;
-	static char buf[256];			// Unified buffer for TX/RX
+	static char buf[NET_BUF_SIZE];			// Unified buffer for TX/RX
 	char target_ip_local[16];
 	int ip_idx = 0;			// local index for IP list
 	serv_addr.sin_family = AF_INET;
@@ -125,7 +125,10 @@ void StartClientTask(void const * argument){
 
 		case CLI_STATE_COMMUNICATE:
 				/* send data */
-			snprintf(buf, sizeof(buf), "RMS: X=%.2f Y=%.2f Z=%.2f\r\n", avg_sq_gx, avg_sq_gy, avg_sq_gz);
+			snprintf(buf, sizeof(buf),
+					"{\"type\":\"data\",\"id\":\"%s\",\"timestamp\":\"20%02d-%02d-%02dT%02d:%02d:%02dZ\",\"acceleration\":{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f},\"status\":\"normal\"}",
+					DEVICE_ID, high_scores[0].t.year, high_scores[0].t.month,  high_scores[0].t.day,  high_scores[0].t.hour,  high_scores[0].t.min,  high_scores[0].t.sec,
+					high_scores[0].x, high_scores[0].y, high_scores[0].z);
 			if (send(sock, buf, strlen(buf), 0) < 0) {
 				appLog("[CLI] Send error \r\n");
 				state = CLI_STATE_ERROR_RECOVERY;
@@ -167,7 +170,7 @@ void StartServerTask(void const * argument){
 	int client_sock = -1;
 	struct sockaddr_in serv_addr = {0};
 	struct sockaddr_in client_addr = {0};
-	static char buf[256];
+	static char buf[NET_BUF_SIZE];
 	srvState_t state = SRV_STATE_OFFLINE;
 	appLog("[SRV] Server Task Online\r\n");
 
@@ -275,7 +278,7 @@ void StartServerTask(void const * argument){
 void StartUDPHeartbeat(void const * argument){
 	int sock = -1;
 	struct sockaddr_in broadcast_addr = {0};
-	static char json_buf[256];
+	static char json_buf[NET_BUF_SIZE];
 	int broadcast_enable = 1;
 	rtc_time_t t;
 
@@ -338,7 +341,7 @@ void StartBroadcastListenerTask(void const * argument){
 	int sock = -1;
 	struct sockaddr_in bind_addr = {0};
 	struct sockaddr_in rx_addr;
-	static char buf[256];
+	static char buf[NET_BUF_SIZE];
 	struct pollfd fds[1];
 	int opt_val = 1;
 
@@ -360,8 +363,6 @@ void StartBroadcastListenerTask(void const * argument){
 				break;	}
 			if(setsockopt(sock, SOL_SOCKET, SO_BROADCAST, &opt_val, sizeof(opt_val)) < 0)
 				appLog("[LST] Warning: Failed to set SO_BROADCAST\r\n");
-			if(setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &opt_val, sizeof(opt_val)) < 0)
-				appLog("[LST] Warning: Failed to set SO_REUSEADDR\r\n");
 				/* Bind to broadcast port */
 			if(bind(sock, (struct sockaddr*)&bind_addr, sizeof(bind_addr)) < 0){
 				appLog("[LST] Socket bind failed\r\n");
@@ -433,7 +434,7 @@ void StartNtpSyncTask(void const* argument){
 	uint8_t ntp_packet[NTP_PACKET_SIZE];
 	appLog("[NTP] Service Started. Waiting for Link...\r\n");
   while (netif_default == NULL || !netif_is_link_up(netif_default))		osDelay(100);
-  // 3. DNS Configuration: Force 4.4.4.4 directly
+  // 3. DNS Configuration: Force 8.8.8.8 directly
   ip_addr_t dns_addr;
   IP_ADDR4(&dns_addr, 8, 8, 8, 8);
   dns_setserver(0, &dns_addr);

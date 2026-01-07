@@ -75,8 +75,8 @@ all: main-build
 main-build: Projet_Partie_3.elf secondary-outputs
 
 # Tool invocations
-Projet_Partie_3.elf Projet_Partie_3.map: $(OBJS) $(USER_OBJS) D:\Bureau\HEPL_M1\quadri_1\uC_IoT\Projet\Partie_3\STM32F767ZITX_FLASH.ld makefile objects.list $(OPTIONAL_TOOL_DEPS)
-	arm-none-eabi-gcc -o "Projet_Partie_3.elf" @"objects.list" $(USER_OBJS) $(LIBS) -mcpu=cortex-m7 -T"D:\Bureau\HEPL_M1\quadri_1\uC_IoT\Projet\Partie_3\STM32F767ZITX_FLASH.ld" --specs=nosys.specs -Wl,-Map="Projet_Partie_3.map" -Wl,--gc-sections -static -u _printf_float --specs=nano.specs -mfpu=fpv5-d16 -mfloat-abi=hard -mthumb -Wl,--start-group -lc -lm -Wl,--end-group
+Projet_Partie_3.elf Projet_Partie_3.map: $(OBJS) $(USER_OBJS) D:\Bureau\HEPL_M1\quadri_1\uC_IoT\uC_IoT-Seismic_Node\Partie_3\STM32F767ZITX_FLASH.ld makefile objects.list $(OPTIONAL_TOOL_DEPS)
+	arm-none-eabi-gcc -o "Projet_Partie_3.elf" @"objects.list" $(USER_OBJS) $(LIBS) -mcpu=cortex-m7 -T"D:\Bureau\HEPL_M1\quadri_1\uC_IoT\uC_IoT-Seismic_Node\Partie_3\STM32F767ZITX_FLASH.ld" --specs=nosys.specs -Wl,-Map="Projet_Partie_3.map" -Wl,--gc-sections -static -u _printf_float --specs=nano.specs -mfpu=fpv5-d16 -mfloat-abi=hard -mthumb -Wl,--start-group -lc -lm -Wl,--end-group
 	@echo 'Finished building target: $@'
 	@echo ' '
 

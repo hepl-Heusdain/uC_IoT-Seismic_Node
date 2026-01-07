@@ -9,15 +9,9 @@
 
 
 	/* global variables */
+peak_record_t high_scores[MAX_PEAKS];
 uint16_t adcBuffer[ADC_SAMPLES];
-#if ARITH_AVG
-float avg_gx = 0.0f;
-float avg_gy = 0.0f;
-float avg_gz = 0.0f;
-#endif
-float avg_sq_gx = 0.0f;
-float avg_sq_gy = 0.0f;
-float avg_sq_gz = 0.0f;
+static remote_data_entry_t remote_entries[MAX_TARGET_IPS];
 
 void JSONsubstring(const char* json, const char* key, char* out_val, size_t max_len){
 	char searchKey[32];
@@ -53,10 +47,30 @@ void msgProcess(const char* data){
 
 void StartJsonProcessingTask(void const* argument){
 	char tempVal_buf[32];
-	char id_buf[32];
+	char id_buf[10];
 	char ip_buf[16];
 	msgType_t currMsgType;
 	osEvent evt;
+
+	/* --- CHECK & INITIALIZE FRAM --- */
+	uint8_t magic_check = 0;
+	FRAM_Read(FRAM_INIT_MAGIC_ADDR, &magic_check, 1);
+
+	if(magic_check != FRAM_MAGIC_VALUE){
+		appLog("[RAM] Invalid Magic (0x%02X). Formatting remote storage...\r\n", magic_check);
+		/* Clear local cache */
+		memset(remote_entries, 0, sizeof(remote_entries));
+		/* Clear FRAM storage */
+		FRAM_Write(FRAM_REMOTE_DATA_ADDR, (uint8_t*)remote_entries, sizeof(remote_entries));
+		/* Write valid magic flag */
+		magic_check = FRAM_MAGIC_VALUE;
+		FRAM_Write(FRAM_INIT_MAGIC_ADDR, &magic_check, 1);
+		appLog("[RAM] Format complete.\r\n");	}
+	else{
+		/* Pre-load FRAM data into global RAM cache */
+		FRAM_Read(FRAM_REMOTE_DATA_ADDR, (uint8_t*)remote_entries, sizeof(remote_entries));
+		appLog("[MSG] Remote data cache loaded from FRAM\r\n");	}
+
 	appLog("[MSG] Network JSON message processing online\r\n");
 
 	while(1){
@@ -91,15 +105,60 @@ void StartJsonProcessingTask(void const* argument){
 							strncpy(peerList[ip_count].ip, ip_buf, 16);
 							peerList[ip_count].ip[15] = '\0';
 							peerList[ip_count].last_seen = HAL_GetTick();
+							strncpy(peerList[ip_count].id, id_buf, 10);
+							peerList[ip_count].id[9] = '\0';
 							ip_count++;
 							appLog("[MSG] Found peer: %s @ %s\r\n", id_buf, ip_buf);	}
 						osMutexRelease(ipConfigMutexHandle);	}
 					else if (strlen(ip_buf) > 0)		appLog("[MSG] Invalid IP, ignored: %s\r\n", ip_buf);
 					break;
 
-				case MSG_TYPE_ALERT:
-					appLog("[MSG] Quake alert signaled on broadcast\r\n");
-					break;
+				case MSG_TYPE_DATA:	{
+					peak_record_t remoteData;
+					char val_buf[16];
+						/* Extract sender ID */
+					JSONsubstring(mail->buffer, "id", id_buf, sizeof(id_buf));
+					appLog("[MSG] Rx Data from %s\r\n", id_buf);
+						/* Extract Acceleration Data */
+					JSONsubstring(mail->buffer, "x", val_buf, sizeof(val_buf));
+					remoteData.x = atof(val_buf);
+					JSONsubstring(mail->buffer, "y", val_buf, sizeof(val_buf));
+					remoteData.y = atof(val_buf);
+					JSONsubstring(mail->buffer, "z", val_buf, sizeof(val_buf));
+					remoteData.z = atof(val_buf);
+						/* Calculate magnitude for completeness */
+					remoteData.mag = sqrtf(remoteData.x*remoteData.x + remoteData.y*remoteData.y + remoteData.z*remoteData.z);
+						/* Timestamp it with local time */
+					RTC_GetTime(&remoteData.t);
+
+					int idx = -1;
+					int empty_idx = -1;
+
+					for(int i = 0; i < MAX_TARGET_IPS; i++){
+							/* check for match in global cache */
+						if(strncmp(remote_entries[i].id, id_buf, 10) == 0){
+							idx = i;
+							break;	}
+							/* check for first empty slot */
+						if(empty_idx == -1 && remote_entries[i].id[0] == 0)		empty_idx = i;
+						}
+					if(idx != -1){
+							/* update existing slot in FRAM */
+						remote_entries[idx].data = remoteData;
+						FRAM_Write(FRAM_REMOTE_DATA_ADDR + (idx * sizeof(remote_data_entry_t)),
+								   (uint8_t*)&remote_entries[idx], sizeof(remote_data_entry_t));
+						appLog("[RAM] Updated data for node %s (Mag: %.2f)\r\n", id_buf, remoteData.mag);	}
+					else if(empty_idx != -1){
+							/* Create new slot in RAM */
+						strncpy(remote_entries[empty_idx].id, id_buf, 10);
+						remote_entries[empty_idx].data = remoteData;
+							/* Write ONLY this slot to FRAM */
+						FRAM_Write(FRAM_REMOTE_DATA_ADDR + (empty_idx * sizeof(remote_data_entry_t)),
+								   (uint8_t*)&remote_entries[empty_idx], sizeof(remote_data_entry_t));
+						appLog("[RAM] New node data stored for %s (Mag: %.2f)\r\n", id_buf, remoteData.mag);
+						}
+					else		appLog("[RAM] Storage full. Ignored data from %s\r\n", id_buf);
+					break;	}
 
 				default:
 					appLog("[MSG] Message type unknown: %s\r\n", tempVal_buf);
@@ -111,81 +170,53 @@ void StartJsonProcessingTask(void const* argument){
 		}
 	}
 
-/**
-* @brief Function implementing the AdcConvertion thread.
-* @param argument: Not used
-* @retval None
-*/
+
 void StartAdcConvert(void const * argument){
-  /* USER CODE BEGIN StartAdcConvert */
-	uint16_t sum_x, sum_y, sum_z;
-	float inst_gx, inst_gy, inst_gz;
-
-	static float hist_x[MOVING_AVR_WINDOW] = {0};
-	static float hist_y[MOVING_AVR_WINDOW] = {0};
-	static float hist_z[MOVING_AVR_WINDOW] = {0};
-	uint8_t hist_idx = 0;
-#if ARITH_AVG
-	static float win_sum_x = 0;
-	static float win_sum_y = 0;
-	static float win_sum_z = 0;
-#endif
-	static float win_sq_sum_x = 0;
-	static float win_sq_sum_y = 0;
-	static float win_sq_sum_z = 0;
-
-	static const float ACCEL_SCALE_FACTOR = VCC / (SAMPLES_PER_CHANNEL * ADC_RES * SENSITIVITY);
-	static const float ACCEL_OFFSET_XY = ZERO_G_BIAS / SENSITIVITY;
-	static const float ACCEL_OFFSET_Z = Z_BIAS / SENSITIVITY;
-	static const float INV_MOVING_AVG_WINDOW = 1.0f / MOVING_AVR_WINDOW;
+	float avg_sq_x, avg_sq_y, avg_sq_z;
+	uint32_t sum_sq_x, sum_sq_y, sum_sq_z;
+	float total_mag;
+	FRAM_Read(FRAM_PEAK_ADDR, (uint8_t*)high_scores, sizeof(high_scores));
+	rtc_time_t t;
 
 	while(1){
-		if (osSignalWait(ADC_BUF_READY, osWaitForever).status == osEventSignal){
-			sum_x = sum_y = sum_z = 0;
-			for(int i = 0; i < SAMPLES_PER_CHANNEL; i++){
-				sum_x += adcBuffer[i*ADC_CHANNELS];
-				sum_y += adcBuffer[i*ADC_CHANNELS+1];
-				sum_z += adcBuffer[i*ADC_CHANNELS+2];	}
+		if(osSignalWait(ADC_BUF_READY, osWaitForever).status == osEventSignal){
+			sum_sq_x = 0;
+			sum_sq_y = 0;
+			sum_sq_z = 0;
 
-			inst_gx = ((float)sum_x * ACCEL_SCALE_FACTOR) - ACCEL_OFFSET_XY;
-			inst_gy = ((float)sum_y * ACCEL_SCALE_FACTOR) - ACCEL_OFFSET_XY;
-			inst_gz = ((float)sum_z * ACCEL_SCALE_FACTOR) - ACCEL_OFFSET_Z;
-#if ARITH_AVG
-			win_sum_x -= hist_x[hist_idx];
-			win_sum_y -= hist_y[hist_idx];
-			win_sum_z -= hist_z[hist_idx];
-#endif
-			win_sq_sum_x -= hist_x[hist_idx] * hist_x[hist_idx];
-			win_sq_sum_y -= hist_y[hist_idx] * hist_y[hist_idx];
-			win_sq_sum_z -= hist_z[hist_idx] * hist_z[hist_idx];
+			for(uint8_t i = 0; i < SAMPLES_PER_CHANNEL; i++){
+				uint16_t vx = adcBuffer[i*ADC_CHANNELS];
+				uint16_t vy = adcBuffer[i*ADC_CHANNELS + 1];
+				uint16_t vz = adcBuffer[i*ADC_CHANNELS + 2];
 
-			hist_x[hist_idx] = inst_gx;
-			hist_y[hist_idx] = inst_gy;
-			hist_z[hist_idx] = inst_gz;
-#if ARITH_AVG
-			win_sum_x += hist_x[hist_idx];
-			win_sum_y += hist_y[hist_idx];
-			win_sum_z += hist_z[hist_idx];
-#endif
-			win_sq_sum_x += hist_x[hist_idx] * hist_x[hist_idx];
-			win_sq_sum_y += hist_y[hist_idx] * hist_y[hist_idx];
-			win_sq_sum_z += hist_z[hist_idx] * hist_z[hist_idx];
+				sum_sq_x += (uint32_t)vx *vx;
+				sum_sq_y += (uint32_t)vy *vy;
+				sum_sq_z += (uint32_t)vz *vz;
+				}
+			avg_sq_x = sqrtf((float)sum_sq_x / SAMPLES_PER_CHANNEL);
+			avg_sq_y = sqrtf((float)sum_sq_y / SAMPLES_PER_CHANNEL);
+			avg_sq_z = sqrtf((float)sum_sq_z / SAMPLES_PER_CHANNEL);
 
-			hist_idx++;
-			if(hist_idx >= MOVING_AVR_WINDOW)
-				hist_idx = 0;
-
-#if ARITH_AVG
-			avg_gx = win_sum_x * INV_MOVING_AVG_WINDOW;
-			avg_gy = win_sum_y * INV_MOVING_AVG_WINDOW;
-			avg_gz = win_sum_z * INV_MOVING_AVG_WINDOW;
-#endif
-			avg_sq_gx = sqrtf(win_sq_sum_x * INV_MOVING_AVG_WINDOW);
-			avg_sq_gy = sqrtf(win_sq_sum_y * INV_MOVING_AVG_WINDOW);
-			avg_sq_gz = sqrtf(win_sq_sum_z * INV_MOVING_AVG_WINDOW);
-
-				/* /!\ Thread stack size must be increased by 128 is using this function */
-			//appLog("[ADC] X:%.2f Y:%.2f Z:%.2f\r\n", avg_sq_gx, avg_sq_gy, avg_sq_gz);
+			total_mag = sqrtf(avg_sq_x*avg_sq_x + avg_sq_y*avg_sq_y + avg_sq_z*avg_sq_z);
+			if(total_mag > high_scores[MAX_PEAKS-1].mag){
+				RTC_GetTime(&t);
+				for(uint8_t j = 0; j < MAX_PEAKS; j++){
+						/* Shift lower scores down to make room */
+					if(total_mag > high_scores[j].mag){
+						if(j < MAX_PEAKS-1)
+							memmove(&high_scores[j+1], &high_scores[j], sizeof(peak_record_t)*(MAX_PEAKS-1-j));
+							/* Insert new record */
+						high_scores[j].mag = total_mag;
+						high_scores[j].t = t;
+						high_scores[j].x = avg_sq_x;
+						high_scores[j].y = avg_sq_y;
+						high_scores[j].z = avg_sq_z;
+							/* save updated table to FRAM */
+						FRAM_Write(FRAM_PEAK_ADDR, (uint8_t*)high_scores, sizeof(high_scores));
+						appLog("[ADC] New High Score: %.2f\r\n", total_mag);
+						break;	}
+					}
+				}
 			HAL_GPIO_TogglePin(GPIOB, LD1_Pin);	}
 		}
 	}

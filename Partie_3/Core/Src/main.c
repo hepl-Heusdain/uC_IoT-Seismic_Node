@@ -68,10 +68,12 @@ osThreadId broadcastListenerTaskHandle;
 osThreadId JsonProcessingTaskHandle;
 osThreadId NtpSyncTaskHandle;
 osThreadId i2cGatekeeperHandle;
+osThreadId spiGatekeeperHandle;
 
 osMailQId logMailHandle;
 osMailQId msgMailHandle;
 osMailQId i2cMailHandle;
+osMailQId spiMailHandle;
 
 osMutexId ipConfigMutexHandle;
 EventGroupHandle_t sysEventGroup;
@@ -100,7 +102,8 @@ void StartLinkMonitorTask(void const* argument);
 void StartStackMonitorTask(void const* argument);
 void StartBroadcastListenerTask(void const* argument);
 void StartNtpSyncTask(void const* argument);
-void Starti2cGatekeeperTask(void const* argument);
+void StartI2cGatekeeperTask(void const* argument);
+void StartSpiGatekeeperTask(void const* argument);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -162,16 +165,19 @@ int main(void)
   /* USER CODE END RTOS_TIMERS */
 
   /* USER CODE BEGIN RTOS_QUEUES */
-    /* Log Mail Queue */
-  osMailQDef(logMail, LOG_MAIL_SIZE, logMail_t);
-  logMailHandle = osMailCreate(osMailQ(logMail), NULL);
-  	/* Network messages mail queue */
-  osMailQDef(msgMail, MSG_MAIL_SIZE, msgMail_t);
-  msgMailHandle = osMailCreate(osMailQ(msgMail), NULL);
-  	/* I2C Mail Queue */
-  osMailQDef(i2cMail, I2C_MAIL_SIZE, i2cMail_t);
-  i2cMailHandle = osMailCreate(osMailQ(i2cMail), NULL);
-  /* USZR CODE END RTOS_QUEUES */
+  /* Log Mail Queue */
+	osMailQDef(logMail, LOG_MAIL_SIZE, logMail_t);
+	logMailHandle = osMailCreate(osMailQ(logMail), NULL);
+		/* Network messages mail queue */
+	osMailQDef(msgMail, MSG_MAIL_SIZE, msgMail_t);
+	msgMailHandle = osMailCreate(osMailQ(msgMail), NULL);
+		/* I2C Mail Queue */
+	osMailQDef(i2cMail, I2C_MAIL_SIZE, i2cMail_t);
+	i2cMailHandle = osMailCreate(osMailQ(i2cMail), NULL);
+
+	osMailQDef(spiMail, SPI_MAIL_SIZE, spiMail_t);
+	spiMailHandle = osMailCreate(osMailQ(spiMail), NULL);
+  /* USER CODE END RTOS_QUEUES */
 
   /* Create the thread(s) */
   /* definition and creation of defaultTask */
@@ -191,7 +197,7 @@ int main(void)
   osThreadDef(heartBeatTask, StartHeartBeatTask, osPriorityIdle, 0, 64);
   heartBeatTaskHandle = osThreadCreate(osThread(heartBeatTask), NULL);
 
-  osThreadDef(AdcConvert, StartAdcConvert, osPriorityNormal, 0, 128);
+  osThreadDef(AdcConvert, StartAdcConvert, osPriorityNormal, 0, 256);
   AdcConvertHandle = osThreadCreate(osThread(AdcConvert), NULL);
 
   osThreadDef(UDPHeartbeat, StartUDPHeartbeat, osPriorityIdle, 0, 320);
@@ -213,8 +219,11 @@ int main(void)
   NtpSyncTaskHandle = osThreadCreate(osThread(NtpSyncTask), NULL);
   osThreadSuspend(NtpSyncTaskHandle);
 
-  osThreadDef(i2cGatekeeperTask, Starti2cGatekeeperTask, osPriorityNormal, 0, 256);
+  osThreadDef(i2cGatekeeperTask, StartI2cGatekeeperTask, osPriorityNormal, 0, 256);
   i2cGatekeeperHandle = osThreadCreate(osThread(i2cGatekeeperTask), NULL);
+
+  osThreadDef(spiGatekeeperTask, StartSpiGatekeeperTask, osPriorityNormal, 0, 256);
+  spiGatekeeperHandle = osThreadCreate(osThread(spiGatekeeperTask), NULL);
   /* USER CODE END RTOS_THREADS */
 
   /* Start scheduler */
@@ -428,14 +437,14 @@ static void MX_SPI3_Init(void)
   hspi3.Init.DataSize = SPI_DATASIZE_4BIT;
   hspi3.Init.CLKPolarity = SPI_POLARITY_LOW;
   hspi3.Init.CLKPhase = SPI_PHASE_1EDGE;
-  hspi3.Init.NSS = SPI_NSS_SOFT;
+  hspi3.Init.NSS = SPI_NSS_HARD_OUTPUT;
   hspi3.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_2;
   hspi3.Init.FirstBit = SPI_FIRSTBIT_MSB;
   hspi3.Init.TIMode = SPI_TIMODE_DISABLE;
   hspi3.Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
   hspi3.Init.CRCPolynomial = 7;
   hspi3.Init.CRCLength = SPI_CRC_LENGTH_DATASIZE;
-  hspi3.Init.NSSPMode = SPI_NSS_PULSE_ENABLE;
+  hspi3.Init.NSSPMode = SPI_NSS_PULSE_DISABLE;
   if (HAL_SPI_Init(&hspi3) != HAL_OK)
   {
     Error_Handler();
