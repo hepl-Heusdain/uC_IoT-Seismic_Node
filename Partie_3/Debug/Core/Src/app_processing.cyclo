@@ -1,0 +1,4 @@
+../Core/Src/app_processing.c:22:6:JSONsubstring	12
+../Core/Src/app_processing.c:44:6:msgProcess	2
+../Core/Src/app_processing.c:54:6:StartJsonProcessingTask	14
+../Core/Src/app_processing.c:119:6:StartAdcConvert	4

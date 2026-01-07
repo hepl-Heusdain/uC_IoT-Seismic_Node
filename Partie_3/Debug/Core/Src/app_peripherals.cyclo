@@ -1,0 +1,10 @@
+../Core/Src/app_peripherals.c:12:16:decToBcd	1
+../Core/Src/app_peripherals.c:13:16:bcdToDec	1
+../Core/Src/app_peripherals.c:16:6:HAL_GPIO_EXTI_Callback	3
+../Core/Src/app_peripherals.c:28:6:HAL_ADC_ConvCpltCallback	2
+../Core/Src/app_peripherals.c:33:6:HAL_UART_TxCpltCallback	2
+../Core/Src/app_peripherals.c:38:6:RTC_WriteTime	1
+../Core/Src/app_peripherals.c:52:6:RTC_GetTime	1
+../Core/Src/app_peripherals.c:66:6:Starti2cGatekeeperTask	7
+../Core/Src/app_peripherals.c:93:6:StartHeartBeatTask	1
+../Core/Src/app_peripherals.c:102:6:I2C_Access	2
